@@ -4,6 +4,7 @@ import { Chess } from 'chess.js';
 const PIECES = { w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙' }, b: { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' } };
 const FILES = 'abcdefgh';
 const START = () => new Chess();
+const PUZZLE_FEN = '7k/8/5KQ1/8/8/8/8/8 w - - 0 1';
 const scoreMove = (move) => (move.captured ? ({ p: 10, n: 30, b: 32, r: 50, q: 90 }[move.captured] || 0) : 0) + (move.san.includes('#') ? 1000 : move.san.includes('+') ? 12 : 0) + Math.random() * 3;
 
 export default function App() {
@@ -15,6 +16,7 @@ export default function App() {
   const [tab, setTab] = useState('play');
   const [moves, setMoves] = useState([]);
   const [thinking, setThinking] = useState(false);
+  const [puzzleSolved, setPuzzleSolved] = useState(false);
   const [stats, setStats] = useState(() => { try { return JSON.parse(localStorage.getItem('knightly-stats')) || { wins: 0, losses: 0, draws: 0, games: 0 }; } catch { return { wins: 0, losses: 0, draws: 0, games: 0 }; } });
   const [notice, setNotice] = useState('Choose a square, then a destination.');
   const legal = selected ? game.moves({ square: selected, verbose: true }) : [];
@@ -47,14 +49,15 @@ export default function App() {
       setStats(s => ({ ...s, [result]: s[result] + 1, games: s.games + 1 }));
     }
   }
-  function reset() { setGame(START()); setMoves([]); setSelected(null); setNotice('New game started. Good luck!'); }
+  function reset() { setGame(START()); setMoves([]); setSelected(null); setPuzzleSolved(false); setNotice('New game started. Good luck!'); }
+  function startPuzzle() { setGame(new Chess(PUZZLE_FEN)); setMoves([]); setSelected(null); setPuzzleSolved(false); setMode('puzzle'); setTab('play'); setNotice('White to move. Find checkmate in one!'); }
   function chooseSquare(square) {
     if (game.isGameOver() || thinking || (mode === 'computer' && game.turn() === 'b')) return;
     const piece = game.get(square);
     if (selected && targets.has(square)) {
       const next = new Chess(game.fen());
       const played = next.move({ from: selected, to: square, promotion: 'q' });
-      commit(next, played ? 'You played ' + played.san + '.' : 'Move played.');
+      if (mode === 'puzzle') { if (played && played.san === 'Qg7#') { setGame(next); setMoves(next.history()); setSelected(null); setPuzzleSolved(true); setNotice('Brilliant! You found checkmate. Puzzle solved!'); } else { next.undo(); setSelected(null); setNotice('Not quite. Find a move that checks the king and covers every escape square.'); } } else commit(next, played ? 'You played ' + played.san + '.' : 'Move played.');
     } else if (piece && piece.color === game.turn()) {
       setSelected(square); setNotice('Choose a highlighted destination.');
     } else { setSelected(null); setNotice('That is not a legal destination.'); }
@@ -76,14 +79,14 @@ export default function App() {
     <main className="layout">
       <aside className="left-rail"><div className="rail-title">PLAY CHESS</div><button className="rail-link active" onClick={() => { setTab('play'); setMode('computer'); reset(); }}>♟ <span>Play computer</span></button><button className="rail-link" onClick={() => { setTab('play'); setMode('local'); reset(); }}>♙ <span>Pass & play</span></button><button className="rail-link" onClick={() => setTab('puzzles')}>◈ <span>Daily puzzles</span><b>NEW</b></button><button className="rail-link" onClick={() => setTab('learn')}>▤ <span>Chess guide</span></button><div className="rail-card"><div className="rail-card-icon">♜</div><b>Train your game</b><p>Play a few moves every day and build better habits.</p><button onClick={() => setTab('puzzles')}>Try a challenge</button></div><div className="rail-foot">KNIGHTLY CHESS · v1.1</div></aside>
       <section className="center-stage">
-        {tab === 'play' && <><div className="page-heading"><div><div className="eyebrow">YOUR NEXT MOVE STARTS HERE</div><h1>{mode === 'computer' ? 'Play vs Computer' : 'Play with a Friend'}</h1><p>{mode === 'computer' ? 'Practice your skills against the Knightly opponent.' : 'Take turns on the same device.'}</p></div><span className="live-chip"><i/> LOCAL GAME</span></div>
-          <div className="game-grid"><div className="board-column"><div className="player-strip"><div className="avatar dark-avatar">♞</div><div><b>{mode === 'computer' ? 'Knightly Bot' : 'Black'}</b><small>{thinking ? 'Thinking…' : 'Black pieces'}</small></div><strong>—</strong></div>
+        {tab === 'play' && <><div className="page-heading"><div><div className="eyebrow">YOUR NEXT MOVE STARTS HERE</div><h1>{mode === 'computer' ? 'Play vs Computer' : mode === 'puzzle' ? 'Mate in One' : 'Play with a Friend'}</h1><p>{mode === 'computer' ? 'Practice your skills against the Knightly opponent.' : mode === 'puzzle' ? 'Find the forced checkmate in one move.' : 'Take turns on the same device.'}</p></div><span className="live-chip"><i/> LOCAL GAME</span></div>
+          <div className="game-grid"><div className="board-column"><div className="player-strip"><div className="avatar dark-avatar">♞</div><div><b>{mode === 'computer' ? 'Knightly Bot' : mode === 'puzzle' ? 'Black king' : 'Black'}</b><small>{thinking ? 'Thinking…' : 'Black pieces'}</small></div><strong>—</strong></div>
             <div className="board-frame"><div className="board">{board.flat().map(({ square, piece, dark }) => <button key={square} aria-label={'Square ' + square + (piece ? ', ' + piece.color + ' ' + piece.type : '')} onClick={() => chooseSquare(square)} className={'square ' + (dark ? 'dark-square' : 'light-square') + (selected === square ? ' is-selected' : '') + (last && (last.from === square || last.to === square) ? ' last-move' : '')}>{piece && <span className={'piece ' + (piece.color === 'w' ? 'piece-white' : 'piece-black')}>{PIECES[piece.color][piece.type]}</span>}{targets.has(square) && <i className={piece ? 'capture-ring' : 'move-dot'}/ >}{(flipped ? square[0] === 'h' : square[0] === 'a') && <small className="rank-label">{square[1]}</small>}{(flipped ? square[1] === '8' : square[1] === '1') && <small className="file-label">{square[0]}</small>}</button>)}</div></div>
             <div className="player-strip bottom-player"><div className="avatar light-avatar">♙</div><div><b>You</b><small>White pieces</small></div><strong>—</strong></div>
             <div className="board-actions"><button onClick={undo} disabled={!moves.length}>↶ Undo</button><button onClick={() => setFlipped(v => !v)}>⇅ Flip board</button><button onClick={reset}>＋ New game</button></div></div>
             <aside className="game-panel"><div className="panel-tabs"><span>GAME</span><span>MOVE LIST</span></div><div className={'game-status ' + (game.isGameOver() ? 'finished' : '')}><span className="status-dot"/><b>{status}</b></div><p className="notice">{notice}</p><div className="move-list">{movePairs.length ? movePairs.map(([n, w, b]) => <div className="move-row" key={n}><span>{n}.</span><b>{w}</b><b>{b || '…'}</b></div>) : <div className="empty-moves"><span>♟</span><b>Your game starts here</b><small>Moves will appear as you play.</small></div>}</div><div className="panel-bottom"><label>OPPONENT LEVEL</label><div className="level-picker"><button className={level === 'Casual' ? 'chosen' : ''} onClick={() => setLevel('Casual')}>Casual</button><button className={level === 'Club' ? 'chosen' : ''} onClick={() => setLevel('Club')}>Club</button></div><small>Offline opponent · Casual uses random legal moves; Club prefers captures and checks.</small></div></aside>
           </div></>}
-        {tab === 'puzzles' && <div className="feature-page"><div className="eyebrow">TACTICS TRAINING</div><h1>Daily puzzles</h1><p>Sharpen your pattern recognition with a quick offline challenge.</p><div className="feature-card"><div className="feature-symbol">♛</div><h2>Find the winning move</h2><p>Open a game against the computer and look for checks, captures and threats. The Knightly opponent can help you practise legal moves.</p><button className="primary-btn" onClick={() => { setTab('play'); setMode('computer'); reset(); }}>Start a practice game</button></div><div className="feature-note">Puzzle packs and verified solutions are coming in a future update.</div></div>}
+        {tab === 'puzzles' && <div className="feature-page"><div className="eyebrow">TACTICS TRAINING</div><h1>Daily puzzles</h1><p>Sharpen your pattern recognition with a quick offline challenge.</p><div className="feature-card"><div className="feature-symbol">♛</div><h2>Mate in one</h2><p>White to move. Find the queen move that checkmates the black king immediately.</p><button className="primary-btn" onClick={startPuzzle}>Solve this puzzle</button></div><div className="feature-note">One offline starter puzzle is included. More puzzle positions can be added in later updates.</div></div>}
         {tab === 'learn' && <div className="feature-page"><div className="eyebrow">THE BASICS</div><h1>Chess guide</h1><p>Quick reminders while you play.</p><div className="lesson-grid">{[['♙','Pawns','Move forward one square; capture diagonally. On the first move, a pawn may advance two squares.'],['♘','Knights','Move in an L shape: two squares in one direction, then one sideways.'],['♗','Bishops','Move diagonally any number of empty squares.'],['♖','Rooks','Move horizontally or vertically through empty squares.'],['♕','Queens','Move diagonally, horizontally or vertically.'],['♔','King','Move one square in any direction. Keep your king safe.']].map(([symbol, title, body]) => <article className="lesson-card" key={title}><span>{symbol}</span><div><h3>{title}</h3><p>{body}</p></div></article>)}</div></div>}
       </section>
       <aside className="right-rail"><div className="profile-card"><div className="profile-avatar">♘</div><b>Guest player</b><small>Playing offline</small></div><div className="stats-card"><h3>YOUR RECORD</h3><div className="stats-number"><strong>{stats.games}</strong><span>games played</span></div><div className="stats-line"><span>Wins</span><b>{stats.wins}</b></div><div className="stats-line"><span>Losses</span><b>{stats.losses}</b></div><div className="stats-line"><span>Draws</span><b>{stats.draws}</b></div></div><div className="tip-card"><span>✦ DAILY TIP</span><p>Before every move, ask: is my king safe, and what is my opponent threatening?</p></div></aside>
