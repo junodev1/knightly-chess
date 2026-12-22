@@ -5,7 +5,61 @@ const PIECES = { w: { k: '♔', q: '♕', r: '♖', b: '♗', n: '♘', p: '♙'
 const FILES = 'abcdefgh';
 const START = () => new Chess();
 const PUZZLE_FEN = '7k/8/5KQ1/8/8/8/8/8 w - - 0 1';
-const scoreMove = (move) => (move.captured ? ({ p: 10, n: 30, b: 32, r: 50, q: 90 }[move.captured] || 0) : 0) + (move.san.includes('#') ? 1000 : move.san.includes('+') ? 12 : 0) + Math.random() * 3;
+const VALUES = { p: 100, n: 320, b: 330, r: 500, q: 900, k: 0 };
+const CENTER = new Set(['d4', 'e4', 'd5', 'e5']);
+function evaluate(position) {
+  if (position.isCheckmate()) return position.turn() === 'b' ? -100000 : 100000;
+  if (position.isDraw()) return 0;
+  let score = 0;
+  const board = position.board();
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) {
+    const piece = board[r][c];
+    if (!piece) continue;
+    const square = FILES[c] + (8 - r);
+    const sign = piece.color === 'b' ? 1 : -1;
+    let bonus = 0;
+    if (CENTER.has(square)) bonus += piece.type === 'p' ? 18 : 12;
+    if (piece.type === 'n' || piece.type === 'b') bonus += Math.max(0, 6 - (Math.abs(3.5 - r) + Math.abs(3.5 - c))) * 5;
+    if (piece.type === 'p') bonus += (piece.color === 'b' ? r : 7 - r) * 5;
+    score += sign * (VALUES[piece.type] + bonus);
+  }
+  return score;
+}
+function minimax(position, depth, alpha, beta, maximizingBlack) {
+  if (depth === 0 || position.isGameOver()) return evaluate(position);
+  const moves = position.moves({ verbose: true });
+  if (maximizingBlack) {
+    let best = -Infinity;
+    for (const move of moves) {
+      position.move({ from: move.from, to: move.to, promotion: 'q' });
+      best = Math.max(best, minimax(position, depth - 1, alpha, beta, false));
+      position.undo(); alpha = Math.max(alpha, best);
+      if (beta <= alpha) break;
+    }
+    return best;
+  }
+  let best = Infinity;
+  for (const move of moves) {
+    position.move({ from: move.from, to: move.to, promotion: 'q' });
+    best = Math.min(best, minimax(position, depth - 1, alpha, beta, true));
+    position.undo(); beta = Math.min(beta, best);
+    if (beta <= alpha) break;
+  }
+  return best;
+}
+function findBestMove(position, depth = 3) {
+  const options = position.moves({ verbose: true });
+  let bestScore = -Infinity;
+  let bestMoves = [];
+  for (const move of options) {
+    position.move({ from: move.from, to: move.to, promotion: 'q' });
+    const score = minimax(position, depth - 1, -Infinity, Infinity, false) + Math.random() * 0.2;
+    position.undo();
+    if (score > bestScore + 0.1) { bestScore = score; bestMoves = [move]; }
+    else if (Math.abs(score - bestScore) <= 0.1) bestMoves.push(move);
+  }
+  return bestMoves[Math.floor(Math.random() * bestMoves.length)] || options[0];
+}
 
 export default function App() {
   const [game, setGame] = useState(START);
@@ -31,7 +85,7 @@ export default function App() {
       const copy = new Chess(game.fen());
       const options = copy.moves({ verbose: true });
       if (options.length) {
-        const chosen = level === 'Casual' ? options[Math.floor(Math.random() * options.length)] : [...options].sort((a, b) => scoreMove(b) - scoreMove(a))[0];
+        const chosen = level === 'Casual' ? options[Math.floor(Math.random() * options.length)] : findBestMove(copy, 3);
         copy.move({ from: chosen.from, to: chosen.to, promotion: 'q' });
         commit(copy, 'Knightly played ' + chosen.san + '.');
       }
@@ -84,7 +138,7 @@ export default function App() {
             <div className="board-frame"><div className="board">{board.flat().map(({ square, piece, dark }) => <button key={square} aria-label={'Square ' + square + (piece ? ', ' + piece.color + ' ' + piece.type : '')} onClick={() => chooseSquare(square)} className={'square ' + (dark ? 'dark-square' : 'light-square') + (selected === square ? ' is-selected' : '') + (last && (last.from === square || last.to === square) ? ' last-move' : '')}>{piece && <span className={'piece ' + (piece.color === 'w' ? 'piece-white' : 'piece-black')}>{PIECES[piece.color][piece.type]}</span>}{targets.has(square) && <i className={piece ? 'capture-ring' : 'move-dot'}/ >}{(flipped ? square[0] === 'h' : square[0] === 'a') && <small className="rank-label">{square[1]}</small>}{(flipped ? square[1] === '8' : square[1] === '1') && <small className="file-label">{square[0]}</small>}</button>)}</div></div>
             <div className="player-strip bottom-player"><div className="avatar light-avatar">♙</div><div><b>You</b><small>White pieces</small></div><strong>—</strong></div>
             <div className="board-actions"><button onClick={undo} disabled={!moves.length}>↶ Undo</button><button onClick={() => setFlipped(v => !v)}>⇅ Flip board</button><button onClick={reset}>＋ New game</button></div></div>
-            <aside className="game-panel"><div className="panel-tabs"><span>GAME</span><span>MOVE LIST</span></div><div className={'game-status ' + (game.isGameOver() ? 'finished' : '')}><span className="status-dot"/><b>{status}</b></div><p className="notice">{notice}</p><div className="move-list">{movePairs.length ? movePairs.map(([n, w, b]) => <div className="move-row" key={n}><span>{n}.</span><b>{w}</b><b>{b || '…'}</b></div>) : <div className="empty-moves"><span>♟</span><b>Your game starts here</b><small>Moves will appear as you play.</small></div>}</div><div className="panel-bottom"><label>OPPONENT LEVEL</label><div className="level-picker"><button className={level === 'Casual' ? 'chosen' : ''} onClick={() => setLevel('Casual')}>Casual</button><button className={level === 'Club' ? 'chosen' : ''} onClick={() => setLevel('Club')}>Club</button></div><small>Offline opponent · Casual uses random legal moves; Club prefers captures and checks.</small></div></aside>
+            <aside className="game-panel"><div className="panel-tabs"><span>GAME</span><span>MOVE LIST</span></div><div className={'game-status ' + (game.isGameOver() ? 'finished' : '')}><span className="status-dot"/><b>{status}</b></div><p className="notice">{notice}</p><div className="move-list">{movePairs.length ? movePairs.map(([n, w, b]) => <div className="move-row" key={n}><span>{n}.</span><b>{w}</b><b>{b || '…'}</b></div>) : <div className="empty-moves"><span>♟</span><b>Your game starts here</b><small>Moves will appear as you play.</small></div>}</div><div className="panel-bottom"><label>OPPONENT LEVEL</label><div className="level-picker"><button className={level === 'Casual' ? 'chosen' : ''} onClick={() => setLevel('Casual')}>Casual</button><button className={level === 'Club' ? 'chosen' : ''} onClick={() => setLevel('Club')}>Club</button></div><small>Offline opponent · Casual is relaxed; Club searches ahead with minimax and alpha-beta pruning.</small></div></aside>
           </div></>}
         {tab === 'puzzles' && <div className="feature-page"><div className="eyebrow">TACTICS TRAINING</div><h1>Daily puzzles</h1><p>Sharpen your pattern recognition with a quick offline challenge.</p><div className="feature-card"><div className="feature-symbol">♛</div><h2>Mate in one</h2><p>White to move. Find the queen move that checkmates the black king immediately.</p><button className="primary-btn" onClick={startPuzzle}>Solve this puzzle</button></div><div className="feature-note">One offline starter puzzle is included. More puzzle positions can be added in later updates.</div></div>}
         {tab === 'learn' && <div className="feature-page"><div className="eyebrow">THE BASICS</div><h1>Chess guide</h1><p>Quick reminders while you play.</p><div className="lesson-grid">{[['♙','Pawns','Move forward one square; capture diagonally. On the first move, a pawn may advance two squares.'],['♘','Knights','Move in an L shape: two squares in one direction, then one sideways.'],['♗','Bishops','Move diagonally any number of empty squares.'],['♖','Rooks','Move horizontally or vertically through empty squares.'],['♕','Queens','Move diagonally, horizontally or vertically.'],['♔','King','Move one square in any direction. Keep your king safe.']].map(([symbol, title, body]) => <article className="lesson-card" key={title}><span>{symbol}</span><div><h3>{title}</h3><p>{body}</p></div></article>)}</div></div>}
